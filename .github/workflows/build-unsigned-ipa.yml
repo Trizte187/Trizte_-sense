@@ -1,0 +1,81 @@
+
+name: Build Sensi Trizte IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - Principal
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Descargar proyecto
+        uses: actions/checkout@v4
+
+      - name: Preparar Xcode
+        run: xcodebuild -version
+
+      - name: Detectar proyecto
+        id: project
+        run: |
+          PROJECT=$(find . -name "*.xcodeproj" -print -quit)
+          WORKSPACE=$(find . -name "*.xcworkspace" -print -quit)
+
+          if [ -n "$WORKSPACE" ]; then
+            echo "type=workspace" >> $GITHUB_OUTPUT
+            echo "path=$WORKSPACE" >> $GITHUB_OUTPUT
+          elif [ -n "$PROJECT" ]; then
+            echo "type=project" >> $GITHUB_OUTPUT
+            echo "path=$PROJECT" >> $GITHUB_OUTPUT
+          else
+            echo "No se encontró proyecto Xcode"
+            exit 1
+          fi
+
+      - name: Detectar esquema
+        id: scheme
+        run: |
+          if [ "${{ steps.project.outputs.type }}" = "workspace" ]; then
+            LIST=$(xcodebuild -list -json -workspace "${{ steps.project.outputs.path }}")
+          else
+            LIST=$(xcodebuild -list -json -project "${{ steps.project.outputs.path }}")
+          fi
+
+          SCHEME=$(echo "$LIST" | jq -r '.workspace.schemes[0] // .project.schemes[0]')
+          echo "name=$SCHEME" >> $GITHUB_OUTPUT
+
+      - name: Compilar IPA sin firma
+        run: |
+          mkdir -p build/Payload
+
+          if [ "${{ steps.project.outputs.type }}" = "workspace" ]; then
+            xcodebuild -workspace "${{ steps.project.outputs.path }}" \
+              -scheme "${{ steps.scheme.outputs.name }}" \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGNING_ALLOWED=NO build
+          else
+            xcodebuild -project "${{ steps.project.outputs.path }}" \
+              -scheme "${{ steps.scheme.outputs.name }}" \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGNING_ALLOWED=NO build
+          fi
+
+          APP=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -print -quit)
+
+          test -n "$APP"
+          cp -R "$APP" build/Payload/
+          cd build
+          zip -r Sensi-Trizte-unsigned.ipa Payload
+
+      - name: Guardar IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sensi-Trizte-IPA
+          path: build/Sensi-Trizte-unsigned.ipa
